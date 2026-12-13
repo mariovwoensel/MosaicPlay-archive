@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_VERSION="${1:-11.0}"
+APP_VERSION="${1:-12.0}"
 APP_PATH="$ROOT_DIR/MosaicPlay.app"
 VERSIONS_DIR="$ROOT_DIR/versions"
 BUILD_DIR="$ROOT_DIR/build"

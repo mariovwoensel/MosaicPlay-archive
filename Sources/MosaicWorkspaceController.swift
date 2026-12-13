@@ -346,9 +346,9 @@ final class MosaicWorkspaceController: NSObject,
         // File menu
         let fileItem = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
         let fileMenu = NSMenu(title: "File")
-        addItem(fileMenu, title: "Add Videos…", action: #selector(menuOpenFiles), key: "o")
-        addItem(fileMenu, title: "Open Folder of Videos…", action: #selector(menuOpenFolder), key: "o", mods: [.command, .shift])
-        addItem(fileMenu, title: "Reopen Last Session", action: #selector(menuReopenSession), key: "t", mods: [.command, .shift])
+        addItem(fileMenu, title: "Add Videos…", action: #selector(menuOpenFiles))
+        addItem(fileMenu, title: "Open Folder of Videos…", action: #selector(menuOpenFolder))
+        addItem(fileMenu, title: "Reopen Last Session", action: #selector(menuReopenSession))
         fileMenu.addItem(.separator())
         addItem(fileMenu, title: "Clear All Videos", action: #selector(menuClearAll))
         addItem(fileMenu, title: "FFmpeg Video Support…", action: #selector(menuFFmpegSupport))
@@ -361,12 +361,12 @@ final class MosaicWorkspaceController: NSObject,
         let layoutItem = NSMenuItem(title: "Layout", action: nil, keyEquivalent: "")
         let layoutMenu = NSMenu(title: "Layout")
         for preset in LayoutPreset.allCases {
-            addItem(layoutMenu, title: preset.menuTitle, action: #selector(menuSelectPreset(_:)), key: preset.keyEquivalent, represented: preset.rawValue)
+            addItem(layoutMenu, title: preset.menuTitle, action: #selector(menuSelectPreset(_:)), represented: preset.rawValue)
         }
         layoutMenu.addItem(.separator())
-        addItem(layoutMenu, title: "Split Active Tile Left / Right", action: #selector(menuSplitH), key: "d")
-        addItem(layoutMenu, title: "Split Active Tile Top / Bottom", action: #selector(menuSplitV), key: "d", mods: [.command, .shift])
-        addItem(layoutMenu, title: "Reset All Split Ratios", action: #selector(menuResetSplits), key: "0", mods: [.command, .shift])
+        addItem(layoutMenu, title: "Split Active Tile Left / Right", action: #selector(menuSplitH))
+        addItem(layoutMenu, title: "Split Active Tile Top / Bottom", action: #selector(menuSplitV))
+        addItem(layoutMenu, title: "Reset All Split Ratios", action: #selector(menuResetSplits))
         layoutMenu.addItem(.separator())
         addItem(layoutMenu, title: "Toggle Seamless / Thin Borders (G)", action: #selector(menuToggleGap))
         addItem(layoutMenu, title: "Toggle Fill / Fit Aspect (C)", action: #selector(menuToggleFit))
@@ -393,9 +393,9 @@ final class MosaicWorkspaceController: NSObject,
         addItem(viewMenu, title: "Zoom In", action: #selector(menuZoomIn), key: "+")
         addItem(viewMenu, title: "Zoom Out", action: #selector(menuZoomOut), key: "-")
         addItem(viewMenu, title: "Reset Zoom to 100%", action: #selector(menuResetZoomOnly), key: "0")
-        addItem(viewMenu, title: "Reset Zoom & Position", action: #selector(menuResetZoomPan), key: "0", mods: [.command, .option])
+        addItem(viewMenu, title: "Reset Zoom & Position", action: #selector(menuResetZoomPan))
         viewMenu.addItem(.separator())
-        addItem(viewMenu, title: "Toggle Fullscreen", action: #selector(menuToggleFullScreen), key: "f", mods: [.command, .control])
+        addItem(viewMenu, title: "Toggle Fullscreen (F)", action: #selector(menuToggleFullScreen))
         addItem(viewMenu, title: "Pin / Auto-Hide Toolbar (H)", action: #selector(menuPinHUD))
         viewItem.submenu = viewMenu
         mainMenu.addItem(viewItem)
@@ -480,7 +480,7 @@ final class MosaicWorkspaceController: NSObject,
             return
         }
 
-        let size = NSSize(width: 280, height: 216)
+        let size = NSSize(width: 280, height: 234)
         let win = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -499,7 +499,8 @@ final class MosaicWorkspaceController: NSObject,
         let aboutView = AboutMosaicPlayView(
             appIcon: loadBundleAppIcon(),
             appName: AppConstants.appName,
-            versionText: "Version \(AppConstants.appVersion)"
+            versionText: "Version \(AppConstants.appVersion)",
+            subtitleText: "Built with Google Antigravity"
         )
         let host = NSHostingView(rootView: aboutView)
         host.safeAreaRegions = []
@@ -535,10 +536,6 @@ final class MosaicWorkspaceController: NSObject,
             if let tid = activeTileId(), let tile = tilesById[tid], tile.filePath != nil, abs(tile.zoom - 1.0) > 0.01 {
                 resetTileZoomOnly(tid)
             }
-            return true
-        }
-        if hasOpt && !hasShift && (ch == "0" || raw == "0") {
-            if let tid = activeTileId() { resetTileZoomPan(tid) }
             return true
         }
         return false
@@ -580,8 +577,6 @@ final class MosaicWorkspaceController: NSObject,
                     hudPinned = false
                     setToolbarVisible(false)
                 }
-            } else if let num = Int(ch), num >= 1, num <= LayoutPreset.allCases.count {
-                applyPreset(LayoutPreset.allCases[num - 1], announce: true)
             }
         }
     }
@@ -1637,7 +1632,7 @@ final class MosaicWorkspaceController: NSObject,
             add("Zoom Out (⌘-)", tag: "\(tileId)|zoomOut")
             add("Reset Zoom to 100% (⌘0)", tag: "\(tileId)|resetZoomOnly", enabled: isZoomed)
             add("Center Video (Reset Position)", tag: "\(tileId)|resetPan", enabled: isPanned)
-            add("Reset Zoom & Position (⌥⌘0)", tag: "\(tileId)|resetZoom", enabled: isZoomed || isPanned)
+            add("Reset Zoom & Position", tag: "\(tileId)|resetZoom", enabled: isZoomed || isPanned)
 
             let speedItem = NSMenuItem(title: "Playback Speed", action: nil, keyEquivalent: "")
             let speedSub = NSMenu(title: "Playback Speed")
@@ -2085,7 +2080,7 @@ final class MosaicWorkspaceController: NSObject,
         // 3. About MosaicPlay SwiftUI window
         showAboutWindow()
         checks["about_window_created"] = (aboutWindow != nil && aboutWindow?.title == "About MosaicPlay")
-        checks["about_window_version_11_0"] = (AppConstants.appVersion == "11.0")
+        checks["about_window_version_12_0"] = (AppConstants.appVersion == "12.0")
 
         // 3a. Optional FFmpeg Support checks
         let fileSubmenu = NSApp.mainMenu?.item(withTitle: "File")?.submenu
@@ -2126,7 +2121,7 @@ final class MosaicWorkspaceController: NSObject,
         checks["move_to_apps_respects_do_not_ask_again"] = (!dSuppressed.shouldPrompt)
         checks["move_to_apps_detects_app_translocation"] = (dTranslocated.shouldPrompt && dTranslocated.isTranslocated)
 
-        // Check View -> Reset Zoom to 100% (⌘0) & Layout -> Reset All Split Ratios (⇧⌘0)
+        // Check View -> Reset Zoom to 100% (⌘0) and verify all 7 removed shortcuts are cleared (v12.0)
         let viewSubmenu = NSApp.mainMenu?.item(withTitle: "View")?.submenu
         let resetZoomMenuItem = viewSubmenu?.item(withTitle: "Reset Zoom to 100%")
         checks["menu_view_reset_zoom_cmd_0"] = (
@@ -2135,13 +2130,38 @@ final class MosaicWorkspaceController: NSObject,
             resetZoomMenuItem?.keyEquivalentModifierMask == [.command]
         )
         let layoutSubmenu = NSApp.mainMenu?.item(withTitle: "Layout")?.submenu
-        let resetSplitsMenuItem = layoutSubmenu?.item(withTitle: "Reset All Split Ratios")
-        checks["menu_layout_reset_splits_shift_cmd_0"] = (
-            resetSplitsMenuItem != nil &&
-            resetSplitsMenuItem?.keyEquivalent == "0" &&
-            resetSplitsMenuItem?.keyEquivalentModifierMask.contains(.command) == true &&
-            resetSplitsMenuItem?.keyEquivalentModifierMask.contains(.shift) == true
+        checks["removed_shortcuts_file_menu"] = (
+            fileSubmenu?.item(withTitle: "Add Videos…")?.keyEquivalent == "" &&
+            fileSubmenu?.item(withTitle: "Open Folder of Videos…")?.keyEquivalent == "" &&
+            fileSubmenu?.item(withTitle: "Reopen Last Session")?.keyEquivalent == ""
         )
+        checks["removed_shortcuts_layout_menu"] = (
+            LayoutPreset.allCases.allSatisfy { layoutSubmenu?.item(withTitle: $0.menuTitle)?.keyEquivalent == "" } &&
+            layoutSubmenu?.item(withTitle: "Split Active Tile Left / Right")?.keyEquivalent == "" &&
+            layoutSubmenu?.item(withTitle: "Split Active Tile Top / Bottom")?.keyEquivalent == "" &&
+            layoutSubmenu?.item(withTitle: "Reset All Split Ratios")?.keyEquivalent == ""
+        )
+        checks["removed_shortcuts_view_menu"] = (
+            viewSubmenu?.item(withTitle: "Reset Zoom & Position")?.keyEquivalent == "" &&
+            viewSubmenu?.item(withTitle: "Toggle Fullscreen (F)")?.keyEquivalent == ""
+        )
+        // Verify pressing '1' no longer changes layout preset from 3 Columns
+        if let keyOne = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: mainWindow.windowNumber, context: nil,
+            characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18
+        ) {
+            handleKeyDown(keyOne)
+            checks["removed_shortcut_digit_1_does_not_switch_preset"] = (activePreset == .threeCol)
+        }
+        // Verify ⌥⌘0 no longer triggers Reset Zoom & Position
+        if let optCmdZero = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .option], timestamp: 0,
+            windowNumber: mainWindow.windowNumber, context: nil,
+            characters: "0", charactersIgnoringModifiers: "0", isARepeat: false, keyCode: 29
+        ) {
+            checks["removed_shortcut_opt_cmd_0_ignored"] = (handleCommandKeyEquivalent(optCmdZero) == false)
+        }
 
         // 4. Window initial frame logic (maximized vs custom remembered)
         let mainVF = mainVisibleScreenRect()

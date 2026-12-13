@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 enum AppConstants {
     static let appName = "MosaicPlay"
     static let bundleIdentifier = "com.mosaicplay.app"
-    static let fallbackVersion = "11.0"
+    static let fallbackVersion = "12.0"
     static let nativeVideoExtensions: Set<String> = ["mp4", "mov", "m4v", "3gp"]
     static let ffmpegVideoExtensions: Set<String> = [
         "mkv", "webm", "avi", "flv", "wmv", "ts", "mts", "m2ts",
@@ -80,20 +80,8 @@ enum LayoutPreset: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var keyEquivalent: String {
-        switch self {
-        case .onePlusTwo:  return "1"
-        case .onePlusFour: return "2"
-        case .threeCol:    return "3"
-        case .fourCol:     return "4"
-        case .twoByTwo:    return "5"
-        case .threeByTwo:  return "6"
-        case .fourByTwo:   return "7"
-        }
-    }
-
     var tooltip: String {
-        "\(menuTitle) (⌘\(keyEquivalent))"
+        menuTitle
     }
 }
 

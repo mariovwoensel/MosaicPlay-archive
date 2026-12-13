@@ -138,7 +138,8 @@ enum MoveToApplicationsHelper {
         let xattr = Process()
         xattr.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
         xattr.arguments = ["-dr", "com.apple.quarantine", stagingURL.path]
-        try xattr.run()
+        xattr.standardError = FileHandle.nullDevice
+        try? xattr.run()
         xattr.waitUntilExit()
 
         // Safely move any existing copy in Applications to Trash before placing the new bundle

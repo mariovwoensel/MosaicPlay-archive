@@ -59,7 +59,7 @@ struct FloatingToolbarView: View {
                     )
             }
             .buttonStyle(.plain)
-            .help("Add Videos or Folder (⌘O)")
+            .help("Add Videos or Folder")
 
             toolbarDivider
 
@@ -257,9 +257,10 @@ struct AboutMosaicPlayView: View {
     let appIcon: NSImage?
     let appName: String
     let versionText: String
+    let subtitleText: String
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             Spacer(minLength: 0)
             if let icon = appIcon {
                 Image(nsImage: icon)
@@ -271,15 +272,20 @@ struct AboutMosaicPlayView: View {
             Text(appName)
                 .font(.system(size: 18, weight: .bold))
                 .foregroundStyle(.white.opacity(0.96))
-                .padding(.top, 4)
+                .padding(.top, 6)
 
             Text(versionText)
                 .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(.white.opacity(0.62))
+                .foregroundStyle(.white.opacity(0.64))
+
+            Text(subtitleText)
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(.white.opacity(0.45))
+                .padding(.top, 4)
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 22)
-        .frame(width: 280, height: 216)
+        .padding(.vertical, 20)
+        .frame(width: 280, height: 234)
         .background(.ultraThinMaterial)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
