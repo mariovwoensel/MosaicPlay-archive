@@ -134,6 +134,13 @@ enum MoveToApplicationsHelper {
             throw NSError(domain: "MoveToApplications", code: Int(proc.terminationStatus), userInfo: [NSLocalizedDescriptionKey: errMsg])
         }
 
+        // Clear quarantine so macOS doesn't translocate the installed copy
+        let xattr = Process()
+        xattr.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
+        xattr.arguments = ["-dr", "com.apple.quarantine", stagingURL.path]
+        try xattr.run()
+        xattr.waitUntilExit()
+
         // Safely move any existing copy in Applications to Trash before placing the new bundle
         if fm.fileExists(atPath: destinationURL.path) {
             try fm.trashItem(at: destinationURL, resultingItemURL: nil)
