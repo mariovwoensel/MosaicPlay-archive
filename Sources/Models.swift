@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 enum AppConstants {
     static let appName = "MosaicPlay"
     static let bundleIdentifier = "com.mosaicplay.app"
-    static let fallbackVersion = "12.0"
+    static let fallbackVersion = "13.0"
     static let nativeVideoExtensions: Set<String> = ["mp4", "mov", "m4v", "3gp"]
     static let ffmpegVideoExtensions: Set<String> = [
         "mkv", "webm", "avi", "flv", "wmv", "ts", "mts", "m2ts",
@@ -70,13 +70,13 @@ enum LayoutPreset: String, CaseIterable, Identifiable, Sendable {
 
     var menuTitle: String {
         switch self {
-        case .onePlusTwo:  return "1 Big + 2 Vertical"
-        case .onePlusFour: return "1 Big + 4 Grid"
+        case .onePlusTwo:  return "1 Big + 2 Columns"
+        case .onePlusFour: return "1 Big + 2×2 Grid"
         case .threeCol:    return "3 Columns"
         case .fourCol:     return "4 Columns"
-        case .twoByTwo:    return "2 × 2 Grid"
-        case .threeByTwo:  return "3 × 2 Wall"
-        case .fourByTwo:   return "4 × 2 Wall"
+        case .twoByTwo:    return "2×2 Grid"
+        case .threeByTwo:  return "3×2 Grid"
+        case .fourByTwo:   return "4×2 Grid"
         }
     }
 
@@ -397,11 +397,12 @@ enum BSPTree {
                 defaultRatio: 0.5
             )
         case .onePlusFour:
+            let big = nextLeaf()
             let topRow = makeSplit(.horizontal, ratio: 0.5, first: nextLeaf(), second: nextLeaf(), defaultRatio: 0.5)
             let botRow = makeSplit(.horizontal, ratio: 0.5, first: nextLeaf(), second: nextLeaf(), defaultRatio: 0.5)
             return makeSplit(
                 .horizontal, ratio: 0.5,
-                first: nextLeaf(),
+                first: big,
                 second: makeSplit(.vertical, ratio: 0.5, first: topRow, second: botRow, defaultRatio: 0.5),
                 defaultRatio: 0.5
             )
@@ -559,27 +560,34 @@ enum MediaFiles {
         return types
     }
 
-    static func expandVideoPaths(_ inputPaths: [String]) -> [String] {
+    static func expandVideoPaths(_ inputPaths: [String], maxDepth: Int = 16, maxFiles: Int = 2000) -> [String] {
         let fm = FileManager.default
         var results: [String] = []
-        var seen = Set<String>()
+        var seenFiles = Set<String>()
+        var seenDirs = Set<String>()
 
-        func visit(_ path: String) {
+        func visit(_ rawPath: String, depth: Int) {
+            guard results.count < maxFiles, depth <= maxDepth else { return }
+            let path = URL(fileURLWithPath: rawPath).standardizedFileURL.path
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: path, isDirectory: &isDir) else { return }
             if isDir.boolValue {
+                let canonicalDir = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+                guard seenDirs.insert(canonicalDir).inserted else { return }
                 guard let names = try? fm.contentsOfDirectory(atPath: path) else { return }
                 let sorted = names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
                 for name in sorted where !name.hasPrefix(".") {
-                    visit((path as NSString).appendingPathComponent(name))
+                    if results.count >= maxFiles { break }
+                    visit((path as NSString).appendingPathComponent(name), depth: depth + 1)
                 }
-            } else if isSupportedVideoPath(path), seen.insert(path).inserted {
+            } else if isSupportedVideoPath(path), seenFiles.insert(path).inserted {
                 results.append(path)
             }
         }
 
         for p in inputPaths {
-            visit(p)
+            if results.count >= maxFiles { break }
+            visit(p, depth: 0)
         }
         return results
     }

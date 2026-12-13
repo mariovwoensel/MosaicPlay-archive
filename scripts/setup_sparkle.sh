@@ -12,8 +12,9 @@ if [[ -d "$DEST_DIR/Sparkle.framework" ]]; then
   exit 0
 fi
 
-TMP_ARCHIVE="$(mktemp -t sparkle.XXXXXX).tar.xz"
-trap 'rm -f "$TMP_ARCHIVE"' EXIT
+TMP_DIR="$(mktemp -d -t sparkle.XXXXXX)"
+TMP_ARCHIVE="$TMP_DIR/Sparkle-${SPARKLE_VER}.tar.xz"
+trap 'rm -rf "$TMP_DIR"' EXIT
 
 echo "1/3 Downloading Sparkle ${SPARKLE_VER}..."
 /usr/bin/curl -fL --retry 2 -o "$TMP_ARCHIVE" "$SPARKLE_URL"

@@ -23,20 +23,75 @@ enum FFmpegError: LocalizedError {
     }
 }
 
-/// Thread-safe holder for terminating an active FFmpeg subprocess on Task cancellation.
+/// Thread-safe bounded collector that drains a subprocess Pipe asynchronously to prevent >64KB pipe deadlocks.
+final class BoundedPipeCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffer = Data()
+    private let limit: Int
+
+    init(limit: Int = 65_536) {
+        self.limit = limit
+    }
+
+    func attach(to pipe: Pipe) {
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+            } else {
+                self?.append(chunk)
+            }
+        }
+    }
+
+    func finish(with pipe: Pipe) -> Data {
+        pipe.fileHandleForReading.readabilityHandler = nil
+        if let remaining = try? pipe.fileHandleForReading.readToEnd(), !remaining.isEmpty {
+            append(remaining)
+        }
+        try? pipe.fileHandleForReading.close()
+        lock.lock()
+        defer { lock.unlock() }
+        return buffer
+    }
+
+    private func append(_ chunk: Data) {
+        guard !chunk.isEmpty else { return }
+        lock.lock()
+        if buffer.count < limit {
+            buffer.append(chunk.prefix(limit - buffer.count))
+        }
+        lock.unlock()
+    }
+}
+
+/// Thread-safe holder for starting & terminating an active FFmpeg subprocess without cancel-before-run races.
 final class FFmpegProcessBox: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
     private var cancelled = false
 
-    func set(_ proc: Process) {
+    /// Atomically checks cancellation, launches `proc`, and binds it for cancellation.
+    /// Returns `false` if already cancelled before launch.
+    func start(_ proc: Process) throws -> Bool {
         lock.lock()
-        let shouldKill = cancelled
+        if cancelled {
+            lock.unlock()
+            return false
+        }
         process = proc
         lock.unlock()
-        if shouldKill && proc.isRunning {
+
+        try proc.run()
+
+        lock.lock()
+        let cancelledDuringStart = cancelled
+        lock.unlock()
+        if cancelledDuringStart && proc.isRunning {
             proc.terminate()
+            return false
         }
+        return true
     }
 
     func cancel() {
@@ -46,6 +101,62 @@ final class FFmpegProcessBox: @unchecked Sendable {
         lock.unlock()
         if let proc, proc.isRunning {
             proc.terminate()
+        }
+    }
+}
+
+/// Deduplicates concurrent FFmpeg conversions of the exact same cache key while still propagating cancellation when all waiters cancel.
+actor FFmpegInFlightCoordinator {
+    static let shared = FFmpegInFlightCoordinator()
+
+    private struct Entry {
+        let task: Task<URL, Error>
+        var waiters: Set<UUID>
+    }
+
+    private var active: [String: Entry] = [:]
+
+    func run(key: String, operation: @escaping @Sendable () async throws -> URL) async throws -> URL {
+        let waiterId = UUID()
+        let task: Task<URL, Error>
+        if var existing = active[key] {
+            existing.waiters.insert(waiterId)
+            active[key] = existing
+            task = existing.task
+        } else {
+            let newTask = Task<URL, Error> {
+                try await operation()
+            }
+            active[key] = Entry(task: newTask, waiters: [waiterId])
+            task = newTask
+        }
+
+        return try await withTaskCancellationHandler {
+            do {
+                let result = try await task.value
+                releaseWaiter(waiterId, for: key, task: task, cancelIfLast: false)
+                return result
+            } catch {
+                releaseWaiter(waiterId, for: key, task: task, cancelIfLast: false)
+                throw error
+            }
+        } onCancel: {
+            Task {
+                await self.releaseWaiter(waiterId, for: key, task: task, cancelIfLast: true)
+            }
+        }
+    }
+
+    private func releaseWaiter(_ waiterId: UUID, for key: String, task: Task<URL, Error>, cancelIfLast: Bool) {
+        guard var entry = active[key], entry.task == task else { return }
+        entry.waiters.remove(waiterId)
+        if entry.waiters.isEmpty {
+            active.removeValue(forKey: key)
+            if cancelIfLast {
+                entry.task.cancel()
+            }
+        } else {
+            active[key] = entry
         }
     }
 }
@@ -79,11 +190,11 @@ enum FFmpegTranscoder {
             candidates.append(saved)
         }
         candidates.append(contentsOf: [
-            appSupportBinFFmpegPath,
             "/opt/homebrew/bin/ffmpeg",
             "/usr/local/bin/ffmpeg",
             "/opt/local/bin/ffmpeg",
-            "/usr/bin/ffmpeg"
+            "/usr/bin/ffmpeg",
+            appSupportBinFFmpegPath
         ])
 
         let fm = FileManager.default
@@ -98,22 +209,25 @@ enum FFmpegTranscoder {
         return nil
     }
 
-    /// Runs `ffmpeg -version` directly (no shell) to validate the binary and read its version banner.
+    /// Runs `ffmpeg -version` directly (no shell) while draining stdout asynchronously to prevent pipe deadlocks.
     static func readVersion(at ffmpegPath: String) -> String? {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: ffmpegPath)
         proc.arguments = ["-nostdin", "-version"]
         let pipe = Pipe()
+        let collector = BoundedPipeCollector(limit: 16_384)
+        collector.attach(to: pipe)
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
         do {
             try proc.run()
             proc.waitUntilExit()
+            let data = collector.finish(with: pipe)
             guard proc.terminationStatus == 0 else { return nil }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
             guard let text = String(data: data, encoding: .utf8) else { return nil }
             return text.split(separator: "\n").first.map(String.init)
         } catch {
+            _ = collector.finish(with: pipe)
             return nil
         }
     }
@@ -154,14 +268,22 @@ enum FFmpegTranscoder {
             options: [.skipsHiddenFiles]
         ) else { return }
 
-        let cutoff = Date().addingTimeInterval(-maxAgeDays * 86400)
+        let now = Date()
+        let cutoff = now.addingTimeInterval(-maxAgeDays * 86400)
+        // Only remove stale .part.mp4 leftovers older than 1 hour so concurrent conversions are never deleted mid-write
+        let stalePartCutoff = now.addingTimeInterval(-3600)
         var kept: [(url: URL, size: Int64, date: Date)] = []
 
         for url in urls {
             let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             let mdate = vals?.contentModificationDate ?? Date.distantPast
             let size = Int64(vals?.fileSize ?? 0)
-            if mdate < cutoff || url.lastPathComponent.hasSuffix(".part.mp4") {
+            let isPart = url.lastPathComponent.hasSuffix(".part.mp4")
+            if isPart {
+                if mdate < stalePartCutoff {
+                    try? fm.removeItem(at: url)
+                }
+            } else if mdate < cutoff {
                 try? fm.removeItem(at: url)
             } else {
                 kept.append((url, size, mdate))
@@ -204,17 +326,29 @@ enum FFmpegTranscoder {
     }
 
     /// Converts/remuxes an unsupported video container or codec into a cached AVFoundation-playable `.mp4`.
-    /// Security: invokes FFmpeg directly without a shell and enforces `-protocol_whitelist file,pipe` (local files only).
+    /// Security: invokes FFmpeg directly without a shell, enforces `-protocol_whitelist file`, and prefixes `file:` on the standardized absolute path.
     static func convertToPlayableMP4(sourcePath: String, ffmpegPath: String) async throws -> URL {
-        if let existing = cachedPlayableURL(for: sourcePath) {
+        let absSourcePath = URL(fileURLWithPath: sourcePath).standardizedFileURL.path
+        if let existing = cachedPlayableURL(for: absSourcePath) {
+            return existing
+        }
+
+        let key = cacheKey(for: absSourcePath)
+        return try await FFmpegInFlightCoordinator.shared.run(key: key) {
+            try await performConversion(absSourcePath: absSourcePath, cacheKey: key, ffmpegPath: ffmpegPath)
+        }
+    }
+
+    private static func performConversion(absSourcePath: String, cacheKey key: String, ffmpegPath: String) async throws -> URL {
+        if let existing = cachedPlayableURL(for: absSourcePath) {
             return existing
         }
 
         let fm = FileManager.default
         try fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
 
-        let finalURL = cacheDirectory.appendingPathComponent("\(cacheKey(for: sourcePath)).mp4")
-        let partURL = cacheDirectory.appendingPathComponent("\(cacheKey(for: sourcePath))-\(UUID().uuidString).part.mp4")
+        let finalURL = cacheDirectory.appendingPathComponent("\(key).mp4")
+        let partURL = cacheDirectory.appendingPathComponent("\(key)-\(UUID().uuidString).part.mp4")
 
         defer {
             if fm.fileExists(atPath: partURL.path) {
@@ -226,8 +360,8 @@ enum FFmpegTranscoder {
             "-nostdin",
             "-y",
             "-loglevel", "error",
-            "-protocol_whitelist", "file,pipe",
-            "-i", sourcePath,
+            "-protocol_whitelist", "file",
+            "-i", "file:\(absSourcePath)",
             "-map", "0:v:0",
             "-map", "0:a:0?"
         ]
@@ -290,9 +424,10 @@ enum FFmpegTranscoder {
     private static func finalizeCacheFile(partURL: URL, finalURL: URL) throws {
         let fm = FileManager.default
         if fm.fileExists(atPath: finalURL.path) {
-            try? fm.removeItem(at: finalURL)
+            _ = try fm.replaceItemAt(finalURL, withItemAt: partURL, backupItemName: nil, options: [])
+        } else {
+            try fm.moveItem(at: partURL, to: finalURL)
         }
-        try fm.moveItem(at: partURL, to: finalURL)
     }
 
     private static func runAndValidate(ffmpegPath: String, arguments: [String], outputURL: URL) async throws -> Bool {
@@ -312,14 +447,20 @@ enum FFmpegTranscoder {
                     proc.executableURL = URL(fileURLWithPath: ffmpegPath)
                     proc.arguments = arguments
                     let errPipe = Pipe()
+                    let collector = BoundedPipeCollector(limit: 65_536)
+                    collector.attach(to: errPipe)
                     proc.standardOutput = FileHandle.nullDevice
                     proc.standardError = errPipe
 
-                    box.set(proc)
                     do {
-                        try proc.run()
+                        let launched = try box.start(proc)
+                        guard launched else {
+                            _ = collector.finish(with: errPipe)
+                            continuation.resume(throwing: FFmpegError.cancelled)
+                            return
+                        }
                         proc.waitUntilExit()
-                        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                        let errData = collector.finish(with: errPipe)
                         let errText = String(data: errData, encoding: .utf8)?
                             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                         if Task.isCancelled {
@@ -328,6 +469,7 @@ enum FFmpegTranscoder {
                             continuation.resume(returning: (proc.terminationStatus == 0, errText))
                         }
                     } catch {
+                        _ = collector.finish(with: errPipe)
                         continuation.resume(throwing: error)
                     }
                 }
@@ -441,7 +583,7 @@ enum FFmpegDialog {
 
         guard FileManager.default.isExecutableFile(atPath: path),
               let ver = FFmpegTranscoder.readVersion(at: path),
-              ver.lowercased().contains("ffmpeg") else {
+              ver.lowercased().hasPrefix("ffmpeg version") else {
             let err = NSAlert()
             err.alertStyle = .warning
             if let appIcon { err.icon = appIcon }

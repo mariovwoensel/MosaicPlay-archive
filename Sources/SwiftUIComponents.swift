@@ -42,23 +42,26 @@ struct FloatingToolbarView: View {
     let hud: ToolbarHUDState
     let actions: FloatingToolbarActions
 
+    private var isHoveringAdd: Bool { hud.hoveredItemId == "add" }
+
     var body: some View {
-        HStack(spacing: 4) {
-            // Primary + Add pill
+        HStack(spacing: 5) {
+            // Primary blue + icon button (matches 36x32 action buttons)
             Button(action: actions.onAdd) {
-                Text("+ Add")
-                    .font(.system(size: 12, weight: .semibold))
+                Image(systemName: "plus")
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 14)
-                    .frame(height: 26)
+                    .frame(width: 36, height: 32)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color(red: 10 / 255, green: 132 / 255, blue: 1.0, opacity: 0.94))
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(red: 10 / 255, green: 132 / 255, blue: 1.0, opacity: isHoveringAdd ? 1.0 : 0.94))
                     )
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                if hovering { hud.hoveredItemId = "add" }
+                else if hud.hoveredItemId == "add" { hud.hoveredItemId = nil }
+            }
             .help("Add Videos or Folder")
 
             toolbarDivider
@@ -96,7 +99,7 @@ struct FloatingToolbarView: View {
                 ForEach(LayoutPreset.allCases) { preset in
                     PresetPillButton(
                         id: "preset:\(preset.rawValue)",
-                        title: preset.label,
+                        preset: preset,
                         isActive: hud.activePreset == preset,
                         tooltip: preset.tooltip,
                         hud: hud
@@ -148,20 +151,20 @@ struct FloatingToolbarView: View {
             )
         }
         .padding(.horizontal, 12)
-        .frame(height: 42)
+        .frame(height: 48)
         .background(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.ultraThinMaterial)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(Color.black.opacity(0.34))
                 )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .fixedSize()
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
@@ -170,7 +173,7 @@ struct FloatingToolbarView: View {
     private var toolbarDivider: some View {
         Rectangle()
             .fill(Color.white.opacity(0.18))
-            .frame(width: 1, height: 20)
+            .frame(width: 1, height: 22)
             .padding(.horizontal, 4)
     }
 }
@@ -188,12 +191,12 @@ private struct ToolbarIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 13.5, weight: .medium))
+                .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(tint)
-                .frame(width: 30, height: 26)
+                .frame(width: 36, height: 32)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.white.opacity(isHovering ? 0.12 : 0.0))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.white.opacity(isHovering ? 0.14 : 0.0))
                 )
         }
         .buttonStyle(.plain)
@@ -205,9 +208,101 @@ private struct ToolbarIconButton: View {
     }
 }
 
+private struct MiniLayoutIconView: View {
+    let preset: LayoutPreset
+    let isActive: Bool
+    let isHovering: Bool
+
+    /// Normalized tile rectangles (x, y, w, h) in 0...1 coordinates matching `BSPTree.buildPresetTree`.
+    private var normalizedRects: [(CGFloat, CGFloat, CGFloat, CGFloat)] {
+        switch preset {
+        case .onePlusTwo:
+            return [
+                (0, 0, 0.5, 1),
+                (0.5, 0, 0.25, 1),
+                (0.75, 0, 0.25, 1)
+            ]
+        case .onePlusFour:
+            return [
+                (0, 0, 0.5, 1),
+                (0.5, 0, 0.25, 0.5),
+                (0.75, 0, 0.25, 0.5),
+                (0.5, 0.5, 0.25, 0.5),
+                (0.75, 0.5, 0.25, 0.5)
+            ]
+        case .threeCol:
+            return [
+                (0, 0, 1.0 / 3.0, 1),
+                (1.0 / 3.0, 0, 1.0 / 3.0, 1),
+                (2.0 / 3.0, 0, 1.0 / 3.0, 1)
+            ]
+        case .fourCol:
+            return [
+                (0, 0, 0.25, 1),
+                (0.25, 0, 0.25, 1),
+                (0.5, 0, 0.25, 1),
+                (0.75, 0, 0.25, 1)
+            ]
+        case .twoByTwo:
+            return [
+                (0, 0, 0.5, 0.5),
+                (0.5, 0, 0.5, 0.5),
+                (0, 0.5, 0.5, 0.5),
+                (0.5, 0.5, 0.5, 0.5)
+            ]
+        case .threeByTwo:
+            return [
+                (0, 0, 1.0 / 3.0, 0.5), (1.0 / 3.0, 0, 1.0 / 3.0, 0.5), (2.0 / 3.0, 0, 1.0 / 3.0, 0.5),
+                (0, 0.5, 1.0 / 3.0, 0.5), (1.0 / 3.0, 0.5, 1.0 / 3.0, 0.5), (2.0 / 3.0, 0.5, 1.0 / 3.0, 0.5)
+            ]
+        case .fourByTwo:
+            return [
+                (0, 0, 0.25, 0.5), (0.25, 0, 0.25, 0.5), (0.5, 0, 0.25, 0.5), (0.75, 0, 0.25, 0.5),
+                (0, 0.5, 0.25, 0.5), (0.25, 0.5, 0.25, 0.5), (0.5, 0.5, 0.25, 0.5), (0.75, 0.5, 0.25, 0.5)
+            ]
+        }
+    }
+
+    var body: some View {
+        let iconW: CGFloat = 26
+        let iconH: CGFloat = 18
+        let pad: CGFloat = 1
+        let gap: CGFloat = 2
+        let innerW = iconW - pad * 2
+        let innerH = iconH - pad * 2
+
+        let fillOpacity: Double = isActive ? 0.28 : (isHovering ? 0.22 : 0.13)
+        let strokeOpacity: Double = isActive ? 0.98 : (isHovering ? 0.96 : 0.84)
+
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(normalizedRects.enumerated()), id: \.offset) { _, r in
+                let lg: CGFloat = r.0 > 0.001 ? gap * 0.5 : 0
+                let rg: CGFloat = (r.0 + r.2) < 0.995 ? gap * 0.5 : 0
+                let tg: CGFloat = r.1 > 0.001 ? gap * 0.5 : 0
+                let bg: CGFloat = (r.1 + r.3) < 0.995 ? gap * 0.5 : 0
+
+                let x = pad + r.0 * innerW + lg
+                let y = pad + r.1 * innerH + tg
+                let w = max(2, r.2 * innerW - lg - rg)
+                let h = max(2, r.3 * innerH - tg - bg)
+
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(Color.white.opacity(fillOpacity))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .strokeBorder(Color.white.opacity(strokeOpacity), lineWidth: 1)
+                    )
+                    .frame(width: w, height: h)
+                    .offset(x: x, y: y)
+            }
+        }
+        .frame(width: iconW, height: iconH, alignment: .topLeading)
+    }
+}
+
 private struct PresetPillButton: View {
     let id: String
-    let title: String
+    let preset: LayoutPreset
     let isActive: Bool
     let tooltip: String
     let hud: ToolbarHUDState
@@ -217,15 +312,10 @@ private struct PresetPillButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(isActive ? .white : .white.opacity(0.82))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 12)
-                .frame(minWidth: 50, minHeight: 26, maxHeight: 26)
+            MiniLayoutIconView(preset: preset, isActive: isActive, isHovering: isHovering)
+                .frame(width: 40, height: 32)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(
                             isActive
                                 ? Color(red: 10 / 255, green: 132 / 255, blue: 1.0, opacity: 0.40)
@@ -233,10 +323,10 @@ private struct PresetPillButton: View {
                         )
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(
                             isActive
-                                ? Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255, opacity: 0.72)
+                                ? Color(red: 56 / 255, green: 189 / 255, blue: 248 / 255, opacity: 0.78)
                                 : Color.clear,
                             lineWidth: 1
                         )
@@ -260,7 +350,7 @@ struct AboutMosaicPlayView: View {
     let subtitleText: String
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 0) {
             Spacer(minLength: 0)
             if let icon = appIcon {
                 Image(nsImage: icon)
@@ -269,19 +359,20 @@ struct AboutMosaicPlayView: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 88, height: 88)
             }
-            Text(appName)
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(.white.opacity(0.96))
-                .padding(.top, 6)
+            VStack(spacing: 6) {
+                Text(appName)
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.96))
 
-            Text(versionText)
-                .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(.white.opacity(0.64))
+                Text(versionText)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.64))
 
-            Text(subtitleText)
-                .font(.system(size: 11, weight: .regular))
-                .foregroundStyle(.white.opacity(0.45))
-                .padding(.top, 4)
+                Text(subtitleText)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.48))
+            }
+            .padding(.top, 10)
             Spacer(minLength: 0)
         }
         .padding(.vertical, 20)

@@ -51,17 +51,22 @@ enum MoveToApplicationsHelper {
         return userApps
     }
 
+    /// Always installs under the canonical `MosaicPlay.app` bundle name (even if unzipped as `MosaicPlay 2.app`).
+    static func destinationURL(in targetDir: URL) -> URL {
+        targetDir.appendingPathComponent("\(AppConstants.appName).app", isDirectory: true)
+    }
+
     /// Prompts the user to move the app into Applications if launched from outside `/Applications` or `~/Applications`.
     /// Returns `true` if the app was moved and relaunched (caller should skip further startup and let app terminate).
     @discardableResult
-    static func promptAndMoveIfNeeded(appIcon: NSImage?) -> Bool {
+    static func promptAndMoveIfNeeded(appIcon: NSImage?, startupPaths: [String] = []) -> Bool {
         let bundleURL = Bundle.main.bundleURL
         let decision = evaluate(bundlePath: bundleURL.path)
         guard decision.shouldPrompt else { return false }
 
         let targetDir = preferredApplicationsDirectory()
-        let appName = bundleURL.lastPathComponent
-        let destinationURL = targetDir.appendingPathComponent(appName, isDirectory: true)
+        let appName = "\(AppConstants.appName).app"
+        let destinationURL = destinationURL(in: targetDir)
         let alreadyExists = FileManager.default.fileExists(atPath: destinationURL.path)
         let targetName = (targetDir.path == "/Applications") ? "Applications" : "~/Applications"
 
@@ -93,7 +98,7 @@ enum MoveToApplicationsHelper {
 
         do {
             try installBundle(from: bundleURL, to: destinationURL, decision: decision)
-            relaunchInstalledApp(at: destinationURL)
+            relaunchInstalledApp(at: destinationURL, startupPaths: startupPaths)
             return true
         } catch {
             let errAlert = NSAlert()
@@ -124,12 +129,14 @@ enum MoveToApplicationsHelper {
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         proc.arguments = [sourceURL.path, stagingURL.path]
         let errPipe = Pipe()
+        let errCollector = BoundedPipeCollector(limit: 32_768)
+        errCollector.attach(to: errPipe)
         proc.standardError = errPipe
         try proc.run()
         proc.waitUntilExit()
+        let errData = errCollector.finish(with: errPipe)
 
         guard proc.terminationStatus == 0 else {
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             let errMsg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Copy failed"
             throw NSError(domain: "MoveToApplications", code: Int(proc.terminationStatus), userInfo: [NSLocalizedDescriptionKey: errMsg])
         }
@@ -142,11 +149,12 @@ enum MoveToApplicationsHelper {
         try? xattr.run()
         xattr.waitUntilExit()
 
-        // Safely move any existing copy in Applications to Trash before placing the new bundle
+        // Atomically replace any existing copy in Applications so a failure never leaves the user without an app
         if fm.fileExists(atPath: destinationURL.path) {
-            try fm.trashItem(at: destinationURL, resultingItemURL: nil)
+            _ = try fm.replaceItemAt(destinationURL, withItemAt: stagingURL, backupItemName: nil, options: [])
+        } else {
+            try fm.moveItem(at: stagingURL, to: destinationURL)
         }
-        try fm.moveItem(at: stagingURL, to: destinationURL)
 
         // Move the original copy (e.g. from ~/Downloads) to Trash, unless running from read-only AppTranslocation or local dev repo
         if !decision.isTranslocated && !decision.isDevWorkspace && fm.isDeletableFile(atPath: sourceURL.path) {
@@ -154,13 +162,26 @@ enum MoveToApplicationsHelper {
         }
     }
 
-    private static func relaunchInstalledApp(at appURL: URL) {
+    private static func relaunchInstalledApp(at appURL: URL, startupPaths: [String]) {
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         config.activates = true
-        NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, _ in
-            Task { @MainActor in
-                NSApp.terminate(nil)
+
+        let existingURLs = startupPaths
+            .filter { FileManager.default.fileExists(atPath: $0) }
+            .map { URL(fileURLWithPath: $0) }
+
+        if !existingURLs.isEmpty {
+            NSWorkspace.shared.open(existingURLs, withApplicationAt: appURL, configuration: config) { _, _ in
+                Task { @MainActor in
+                    NSApp.terminate(nil)
+                }
+            }
+        } else {
+            NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, _ in
+                Task { @MainActor in
+                    NSApp.terminate(nil)
+                }
             }
         }
     }

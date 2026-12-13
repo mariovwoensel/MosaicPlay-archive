@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_VERSION="${1:-12.0}"
+APP_VERSION="${1:-13.0}"
 APP_PATH="$ROOT_DIR/MosaicPlay.app"
 VERSIONS_DIR="$ROOT_DIR/versions"
 BUILD_DIR="$ROOT_DIR/build"
@@ -26,8 +26,7 @@ fi
 if [[ -d "$APP_PATH" && -f "$APP_PATH/Contents/Info.plist" ]]; then
   CURRENT_VER="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$APP_PATH/Contents/Info.plist" 2>/dev/null || echo "")"
   if [[ -n "$CURRENT_VER" && "$CURRENT_VER" != "$APP_VERSION" ]]; then
-    CURRENT_MAJOR="${CURRENT_VER%%.*}"
-    ARCHIVE_PATH="$VERSIONS_DIR/MosaicPlay ${CURRENT_MAJOR}.app"
+    ARCHIVE_PATH="$VERSIONS_DIR/MosaicPlay ${CURRENT_VER}.app"
     mkdir -p "$VERSIONS_DIR"
     if [[ ! -d "$ARCHIVE_PATH" ]]; then
       echo "Archiving current v${CURRENT_VER} -> $ARCHIVE_PATH"
@@ -78,6 +77,26 @@ EMBED_FW="$APP_PATH/Contents/Frameworks/Sparkle.framework"
 # Strip build-only headers/modules from embedded copy to keep bundle compact
 rm -rf "$EMBED_FW/Headers" "$EMBED_FW/PrivateHeaders" "$EMBED_FW/Modules" \
        "$EMBED_FW/Versions/B/Headers" "$EMBED_FW/Versions/B/PrivateHeaders" "$EMBED_FW/Versions/B/Modules"
+
+# Patch embedded Sparkle English prompt phrasing: "available—you have" -> "available, you have"
+SPARKLE_STRINGS="$EMBED_FW/Versions/B/Resources/Base.lproj/Sparkle.strings"
+if [[ -f "$SPARKLE_STRINGS" ]]; then
+  /usr/bin/python3 - "$SPARKLE_STRINGS" <<'PY'
+import plistlib, sys
+path = sys.argv[1]
+with open(path, "rb") as f:
+    data = plistlib.load(f)
+patched = 0
+for k, v in list(data.items()):
+    if isinstance(v, str) and "available\u2014you have" in v:
+        data[k] = v.replace("available\u2014you have", "available, you have")
+        patched += 1
+if patched == 0:
+    raise SystemExit("ERROR: Expected Sparkle prompt string not found in Base.lproj/Sparkle.strings")
+with open(path, "wb") as f:
+    plistlib.dump(data, f, fmt=plistlib.FMT_BINARY)
+PY
+fi
 
 # Thin every universal binary inside Sparkle.framework to arm64-only
 for bin in \
